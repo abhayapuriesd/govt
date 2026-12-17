@@ -147,14 +147,14 @@ async function build(pre,post,month){
 
   put(S,'A1',`GOVERNMENT CONSUMERS — PREPAID & POSTPAID SUMMARY REPORT (${month})`,{size:14,bold:true,color:'FF1B365D',box:false});
   put(S,'A2','Click a department name to open its sheet',{box:false});
-  S.mergeCells('B7:F7'); S.mergeCells('G7:H7');
-  put(S,'B7','PREPAID CONSUMERS',HEAD); put(S,'G7','POSTPAID CONSUMERS',HEAD);
-  ['Govt Dept Tagged','Prepaid Cons.','+Ve Bal Count','+Ve Balance (₹)','-Ve Bal Count','-Ve Balance (₹)','Postpaid Cons.','Outstanding (₹)','Total Cons.']
+  S.mergeCells('B7:F7'); S.mergeCells('G7:H7'); S.mergeCells('I7:J7'); S.mergeCells('K7:L7');
+  put(S,'B7','PREPAID CONSUMERS',HEAD); put(S,'G7','POSTPAID SMART',HEAD); put(S,'I7','POSTPAID NON SMART',HEAD); put(S,'K7','POSTPAID TOTAL',HEAD);
+  ['Govt Dept Tagged','Prepaid Cons.','+Ve Bal Count','+Ve Balance (₹)','-Ve Bal Count','-Ve Balance (₹)','Smart Cons.','Outstanding (₹)','Non Smart Cons.','Outstanding (₹)','Postpaid Cons.','Outstanding (₹)','Total Cons.']
     .forEach((h,i)=>put(S,L(i+1)+'8',h,HEAD));
   const pl=Math.max(pre.length+1,2), ql=Math.max(post.length+1,2);
   const PJ=`All_Prepaid!$J$2:$J$${pl}`, PN=`All_Prepaid!$N$2:$N$${pl}`;
-  const QK=`All_Postpaid!$K$2:$K$${ql}`, QR=`All_Postpaid!$R$2:$R$${ql}`;
-  const used=new Set(), total=[0,0,0,0,0,0,0,0];
+  const QK=`All_Postpaid!$K$2:$K$${ql}`, QR=`All_Postpaid!$R$2:$R$${ql}`, QI=`All_Postpaid!$I$2:$I$${ql}`;
+  const used=new Set(), total=Array(12).fill(0);
   depts.forEach((d,n)=>{
     const [a,b]=map.get(d), r=9+n;
     const base=d.replace(/[\\\/?*\[\]:]/g,'_').replace(/^'|'$/g,'_').slice(0,31);
@@ -162,12 +162,15 @@ async function build(pre,post,month){
     while(used.has(name.toLowerCase())) name=base.slice(0,28)+'_'+i++;
     used.add(name.toLowerCase());
     const pos=a.filter(x=>x.Balance>0), neg=a.filter(x=>x.Balance<0);
-    const vals=[a.length,pos.length,sum(pos,'Balance'),neg.length,sum(neg,'Balance'),b.length,sum(b,'Outstanding'),a.length+b.length];
+    const isSmart=x=>clean(x['Meter Type']).toUpperCase()==='SMART';
+    const sm=b.filter(isSmart), ns=b.filter(x=>!isSmart(x));
+    const vals=[a.length,pos.length,sum(pos,'Balance'),neg.length,sum(neg,'Balance'),sm.length,sum(sm,'Outstanding'),ns.length,sum(ns,'Outstanding'),b.length,sum(b,'Outstanding'),a.length+b.length];
     const f=[`COUNTIF(${PJ},A${r})`,`COUNTIFS(${PJ},A${r},${PN},">0")`,`SUMIFS(${PN},${PJ},A${r},${PN},">0")`,
-      `COUNTIFS(${PJ},A${r},${PN},"<0")`,`SUMIFS(${PN},${PJ},A${r},${PN},"<0")`,`COUNTIF(${QK},A${r})`,`SUMIF(${QK},A${r},${QR})`,`B${r}+G${r}`];
+      `COUNTIFS(${PJ},A${r},${PN},"<0")`,`SUMIFS(${PN},${PJ},A${r},${PN},"<0")`,`COUNTIFS(${QK},A${r},${QI},"SMART")`,`SUMIFS(${QR},${QK},A${r},${QI},"SMART")`,
+      `COUNTIFS(${QK},A${r},${QI},"<>SMART")`,`SUMIFS(${QR},${QK},A${r},${QI},"<>SMART")`,`G${r}+I${r}`,`H${r}+J${r}`,`B${r}+K${r}`];
     const q=s=>s.replace(/"/g,'""');
     put(S,'A'+r,{formula:`HYPERLINK("#'${q(name.replace(/'/g,"''"))}'!A1","${q(d)}")`,result:d},{bold:true,color:'FF1D4ED8'});
-    vals.forEach((v,j)=>{total[j]+=v;put(S,L(j+2)+r,{formula:f[j],result:v},{fmt:[2,4,6].includes(j)?'#,##0.00':'#,##0'});});
+    vals.forEach((v,j)=>{total[j]+=v;put(S,L(j+2)+r,{formula:f[j],result:v},{fmt:[2,4,6,8,10].includes(j)?'#,##0.00':'#,##0'});});
 
     const ws=wb.addWorksheet(name); widths(ws,18);
     put(ws,'A1','DEPARTMENT: '+d.toUpperCase(),{size:14,bold:true,box:false});
@@ -179,11 +182,12 @@ async function build(pre,post,month){
   });
   const g=9+depts.length;
   put(S,'A'+g,'GRAND TOTAL',TOT);
-  total.forEach((v,j)=>{const c=L(j+2);put(S,c+g,depts.length?{formula:`SUM(${c}9:${c}${g-1})`,result:v}:0,{...TOT,fmt:[2,4,6].includes(j)?'#,##0.00':'#,##0'});});
-  [['Total Govt Consumers','I',7],['Prepaid Consumers','B',0],['Postpaid Consumers','G',5],['Prepaid -Ve Balance (₹)','F',4],['Postpaid Outstanding (₹)','H',6]]
-    .forEach(([label,col,j],i)=>{
+  total.forEach((v,j)=>{const c=L(j+2);put(S,c+g,depts.length?{formula:`SUM(${c}9:${c}${g-1})`,result:v}:0,{...TOT,fmt:[2,4,6,8,10].includes(j)?'#,##0.00':'#,##0'});});
+  [['Total Govt Consumers',`M${g}`,total[11]],['Prepaid Consumers',`B${g}`,total[0]],['Postpaid Consumers',`K${g}`,total[9]],
+   ['Prepaid -Ve Balance (₹)',`F${g}`,total[4],true],['Postpaid Outstanding (₹)',`L${g}`,total[10],true]]
+    .forEach(([label,formula,result,money],i)=>{
       put(S,L(i+1)+'4',label,{bold:true,fill:'FFF0F4F8',align:'center',wrap:true});
-      put(S,L(i+1)+'5',{formula:col+g,result:total[j]},{size:13,bold:true,fill:'FFF0F4F8',align:'center',fmt:j===4||j===6?'#,##0.00':'#,##0'});
+      put(S,L(i+1)+'5',{formula,result},{size:13,bold:true,fill:'FFF0F4F8',align:'center',fmt:money?'#,##0.00':'#,##0'});
     });
   S.columns.forEach((c,i)=>c.width=i?19:36);
   return wb.xlsx.writeBuffer();
