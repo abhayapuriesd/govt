@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Govt Consumer Report</title>
+<style>
+:root{--bg:#eef2f7;--card:#fff;--ink:#14263f;--line:#c5d0de;--accent:#f2b01e;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1a2b;--card:#17263d;--ink:#e8eef7;--line:#34486a;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:600px;margin:auto;padding:32px 16px}
+h1{font-size:1.7rem;margin:0;border-bottom:5px solid var(--accent);padding-bottom:10px}
+label.f{display:block;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:14px;margin:12px 0;font-weight:600}
+input[type=file]{display:block;margin-top:8px;max-width:100%;color:inherit}
+button{width:100%;padding:14px;margin-top:16px;border:0;border-radius:6px;background:var(--accent);color:#14263f;font:700 1rem system-ui;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}
+#s{white-space:pre-line;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Govt Consumer Report</h1>
+<p>Teeno files chunein. Data aapke browser mein hi process hota hai, kahin upload nahi hota.</p>
+<label class="f">1. Prepaid Billing Payment Status<input type="file" id="pre" accept=".xls,.xlsx"></label>
+<label class="f">2. Postpaid Billing Payment Status<input type="file" id="post" accept=".xls,.xlsx"></label>
+<label class="f">3. ARMS Billing Report<input type="file" id="arms" accept=".xls,.xlsx"></label>
+<label><input type="checkbox" id="both"> Prepaid mein bhi sirf ARMS report wale consumer lein</label>
+<button id="go">Excel banayein aur download karein</button>
+<p id="s" role="status"></p>
+</main>
+
+<script type="text/js-worker" id="w">
+importScripts('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');
+
+const PRE=['Sl. No','Consumer No','Consumer Name','Consumer Address','Category Name','Connected Load','Meter No','Meter Status','DTR No','Govt Dept tagged','Last Communication Date','Last Bill Date','Last Payment Date','Balance'];
+const POST=['Sl. No','Consumer No','Consumer Name','Consumer Address','Category','Connected Load','Meter No','Meter Status','Meter Type','Dtr No','Govt Dept tagged','Last Bill No','Last Bill Date','Unit Billed','Last Bill Due Date','Last Bill Amount','Last Payment Date','Outstanding'];
+const NUM=['Connected Load','Balance','Unit Billed','Last Bill Amount','Outstanding'];
+const say=msg=>postMessage({msg});
+const clean=v=>String(v??'').replace(/\s+/g,' ').trim();
+const key=v=>clean(v).replace(/^0+/,'');
+const L=n=>String.fromCharCode(64+n);
+
+function read(buf,need,label){
+  say(label+' padh rahe hain...');
+  const wb=XLSX.read(buf,{type:'array',dense:true});
+  const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''});
+  const h=rows.findIndex(r=>r.map(clean).includes('Consumer No'));
+  const head=h<0?[]:rows[h].map(clean);
+  const miss=need.filter(c=>!head.includes(c));
+  if(miss.length) throw new Error(label+' file mein yeh column nahi mila: '+miss.join(', ')+'. Sahi file chunein.');
+  return {rows:rows.slice(h+1),at:c=>head.indexOf(c)};
+}
+function conv(col,v){
+  if(v===''||v==null) return null;
+  if(col==='Consumer No') return String(v).trim().padStart(12,'0');
+  if(NUM.includes(col)&&!isNaN(+v)) return +v;
+  if(col.includes('Date')){
+    if(typeof v==='number') return new Date(Math.round((v-25569)*864e5));
+    let m=String(v).match(/^(\d\d)\/(\d\d)\/(\d{4})/);
+    if(m) return new Date(Date.UTC(+m[3],m[2]-1,+m[1]));
+    m=String(v).match(/^(\d{4})-(\d\d)-(\d\d)/);
+    if(m) return new Date(Date.UTC(+m[1],m[2]-1,+m[3]));
+  }
+  return v;
+}
+function pick(file,cols,deptCol,only){
+  const out=[];
+  for(const r of file.rows){
+    const dept=clean(r[file.at(deptCol)]), no=key(r[file.at('Consumer No')]);
+    if(!no||!dept||dept==='N/A'||(only&&!only.has(no))) continue;
+    const o={};
+    for(const c of cols) o[c]=c==='Govt Dept tagged'?dept:conv(c,r[file.at(c)]);
+    out.push(o);
+  }
+  const k=o=>o['Govt Dept tagged']+'|'+o['Consumer No'];
+  return out.sort((a,b)=>k(a)<k(b)?-1:1);
+}
+
+const thin={style:'thin',color:{argb:'FFCBD5E0'}};
+function put(ws,addr,value,o={}){
+  const c=ws.getCell(addr); c.value=value;
+  c.font={name:'Calibri',size:o.size||10,bold:o.bold,color:{argb:o.color||'FF1A202C'}};
+  if(o.fill) c.fill={type:'pattern',pattern:'solid',fgColor:{argb:o.fill}};
+  if(o.box!==false) c.border={top:thin,bottom:thin,left:thin,right:thin};
+  if(o.fmt) c.numFmt=o.fmt;
+  c.alignment={vertical:'middle',horizontal:o.align,wrapText:o.wrap};
+}
+const HEAD={bold:true,color:'FFFFFFFF',fill:'FF1B365D',align:'center',wrap:true};
+const TOT={bold:true,fill:'FFE2E8F0'};
+const sum=(rows,c)=>rows.reduce((t,r)=>t+(+r[c]||0),0);
+function red(ws,ref,operator,f){
+  ws.addConditionalFormatting({ref,rules:[{type:'cellIs',operator,formulae:[f],priority:1,
+    style:{font:{color:{argb:'FFC53030'}},fill:{type:'pattern',pattern:'solid',bgColor:{argb:'FFFED7D7'}}}}]});
+}
+function table(ws,row,cols,rows,label){
+  cols.forEach((c,i)=>put(ws,L(i+1)+row,c,HEAD));
+  const first=row+1;
+  rows.forEach((d,n)=>cols.forEach((c,i)=>{
+    const v=c==='Sl. No'?n+1:d[c];
+    put(ws,L(i+1)+(first+n),v,{fmt:v instanceof Date?'dd/mm/yyyy':NUM.includes(c)?'#,##0.00':undefined});
+  }));
+  const last=row+rows.length, t=last+1;
+  cols.forEach((c,i)=>{
+    const col=L(i+1); let v=i===2?label:null;
+    if(NUM.includes(c)) v=rows.length?{formula:`SUM(${col}${first}:${col}${last})`,result:sum(rows,c)}:0;
+    put(ws,col+t,v,{...TOT,fmt:'#,##0.00'});
+    if(!rows.length) return;
+    const ref=`${col}${first}:${col}${last}`;
+    if(c==='Balance') red(ws,ref,'lessThan','0');
+    if(c==='Outstanding') red(ws,ref,'greaterThan','0');
+    if(c==='Meter Status') red(ws,ref,'equal','"DEFECTIVE"');
+  });
+  return t;
+}
+const widths=(ws,n)=>{for(let i=1;i<=n;i++) ws.getColumn(i).width=i===1?8:i===3||i===4?36:18;};
+
+async function build(pre,post,month){
+  const wb=new ExcelJS.Workbook();
+  const S=wb.addWorksheet('Summary_Report',{views:[{state:'frozen',ySplit:8}]});
+  for(const [name,cols,rows] of [['All_Prepaid',PRE,pre],['All_Postpaid',POST,post]]){
+    const ws=wb.addWorksheet(name,{views:[{state:'frozen',xSplit:3,ySplit:1}]});
+    table(ws,1,cols,rows,'TOTAL / SUMMARY'); widths(ws,cols.length);
+    ws.autoFilter=`A1:${L(cols.length)}${rows.length+1}`;
+  }
+  const map=new Map();
+  const add=(rows,i)=>rows.forEach(r=>{const d=r['Govt Dept tagged'];if(!map.has(d))map.set(d,[[],[]]);map.get(d)[i].push(r);});
+  add(pre,0); add(post,1);
+  const size=d=>map.get(d)[0].length+map.get(d)[1].length;
+  const depts=[...map.keys()].sort((a,b)=>size(b)-size(a)||(a<b?-1:1));
+
+  put(S,'A1',`GOVERNMENT CONSUMERS — PREPAID & POSTPAID SUMMARY REPORT (${month})`,{size:14,bold:true,color:'FF1B365D',box:false});
+  put(S,'A2','Department ke naam par click karke uski sheet kholein',{box:false});
+  S.mergeCells('B7:F7'); S.mergeCells('G7:H7');
+  put(S,'B7','PREPAID CONSUMERS',HEAD); put(S,'G7','POSTPAID CONSUMERS',HEAD);
+  ['Govt Dept Tagged','Prepaid Cons.','+Ve Bal Count','+Ve Balance (₹)','-Ve Bal Count','-Ve Balance (₹)','Postpaid Cons.','Outstanding (₹)','Total Cons.']
+    .forEach((h,i)=>put(S,L(i+1)+'8',h,HEAD));
+  const pl=Math.max(pre.length+1,2), ql=Math.max(post.length+1,2);
+  const PJ=`All_Prepaid!$J$2:$J$${pl}`, PN=`All_Prepaid!$N$2:$N$${pl}`;
+  const QK=`All_Postpaid!$K$2:$K$${ql}`, QR=`All_Postpaid!$R$2:$R$${ql}`;
+  const used=new Set(), total=[0,0,0,0,0,0,0,0];
+  depts.forEach((d,n)=>{
+    const [a,b]=map.get(d), r=9+n;
+    const base=d.replace(/[\\\/?*\[\]:]/g,'_').replace(/^'|'$/g,'_').slice(0,31);
+    let name=base, i=2;
+    while(used.has(name.toLowerCase())) name=base.slice(0,28)+'_'+i++;
+    used.add(name.toLowerCase());
+    const pos=a.filter(x=>x.Balance>0), neg=a.filter(x=>x.Balance<0);
+    const vals=[a.length,pos.length,sum(pos,'Balance'),neg.length,sum(neg,'Balance'),b.length,sum(b,'Outstanding'),a.length+b.length];
+    const f=[`COUNTIF(${PJ},A${r})`,`COUNTIFS(${PJ},A${r},${PN},">0")`,`SUMIFS(${PN},${PJ},A${r},${PN},">0")`,
+      `COUNTIFS(${PJ},A${r},${PN},"<0")`,`SUMIFS(${PN},${PJ},A${r},${PN},"<0")`,`COUNTIF(${QK},A${r})`,`SUMIF(${QK},A${r},${QR})`,`B${r}+G${r}`];
+    const q=s=>s.replace(/"/g,'""');
+    put(S,'A'+r,{formula:`HYPERLINK("#'${q(name.replace(/'/g,"''"))}'!A1","${q(d)}")`,result:d},{bold:true,color:'FF1D4ED8'});
+    vals.forEach((v,j)=>{total[j]+=v;put(S,L(j+2)+r,{formula:f[j],result:v},{fmt:[2,4,6].includes(j)?'#,##0.00':'#,##0'});});
+
+    const ws=wb.addWorksheet(name); widths(ws,18);
+    put(ws,'A1','DEPARTMENT: '+d.toUpperCase(),{size:14,bold:true,box:false});
+    put(ws,'A2',{formula:`HYPERLINK("#'Summary_Report'!A1","← Back to Summary_Report")`,result:'← Back to Summary_Report'},{color:'FF1D4ED8',box:false});
+    put(ws,'A4',`1. PREPAID CONSUMERS (${a.length} Records)`,{size:11,bold:true,box:false});
+    const t=table(ws,5,PRE,a,'PREPAID SUBTOTAL');
+    put(ws,'A'+(t+2),`2. POSTPAID CONSUMERS (${b.length} Records)`,{size:11,bold:true,box:false});
+    table(ws,t+3,POST,b,'POSTPAID SUBTOTAL');
+  });
+  const g=9+depts.length;
+  put(S,'A'+g,'GRAND TOTAL',TOT);
+  total.forEach((v,j)=>{const c=L(j+2);put(S,c+g,depts.length?{formula:`SUM(${c}9:${c}${g-1})`,result:v}:0,{...TOT,fmt:[2,4,6].includes(j)?'#,##0.00':'#,##0'});});
+  [['Total Govt Consumers','I',7],['Prepaid Consumers','B',0],['Postpaid Consumers','G',5],['Prepaid -Ve Balance (₹)','F',4],['Postpaid Outstanding (₹)','H',6]]
+    .forEach(([label,col,j],i)=>{
+      put(S,L(i+1)+'4',label,{bold:true,fill:'FFF0F4F8',align:'center',wrap:true});
+      put(S,L(i+1)+'5',{formula:col+g,result:total[j]},{size:13,bold:true,fill:'FFF0F4F8',align:'center',fmt:j===4||j===6?'#,##0.00':'#,##0'});
+    });
+  S.columns.forEach((c,i)=>c.width=i?19:36);
+  return wb.xlsx.writeBuffer();
+}
+
+onmessage=async({data})=>{
+  try{
+    const A=read(data.arms,['Consumer No','Bill Date'],'ARMS');
+    const arms=new Set(A.rows.map(r=>key(r[A.at('Consumer No')])).filter(Boolean));
+    const d=A.rows.map(r=>conv('Bill Date',r[A.at('Bill Date')])).filter(x=>x instanceof Date).sort((a,b)=>a-b).pop();
+    const month=d?d.toLocaleString('en',{month:'short',year:'numeric',timeZone:'UTC'}).toUpperCase():'';
+    const need=(cols,dept)=>cols.filter(c=>c!=='Govt Dept tagged').concat(dept);
+    const P='Dept Govt Tower ESD', Q='Govt Dept tagged by ESD';
+    const pre=pick(read(data.pre,need(PRE,P),'Prepaid'),PRE,P,data.both?arms:null);
+    const post=pick(read(data.post,need(POST,Q),'Postpaid'),POST,Q,arms);
+    say('Excel bana rahe hain...');
+    const buf=await build(pre,post,month);
+    postMessage({buf,month,done:`Ho gaya. Prepaid: ${pre.length}, Postpaid: ${post.length}. ARMS report mein ${arms.size} consumer the.`});
+  }catch(e){postMessage({error:e.message});}
+};
+</script>
+
+<script>
+const $=id=>document.getElementById(id);
+$('go').onclick=async()=>{
+  const files=['pre','post','arms'].map(id=>$(id).files[0]);
+  if(files.some(f=>!f)){$('s').textContent='Pehle teeno files chunein.';return;}
+  $('go').disabled=true;
+  $('s').textContent='Shuru ho raha hai. Badi file mein kuch minute lag sakte hain.';
+  const url=URL.createObjectURL(new Blob([$('w').textContent],{type:'text/javascript'}));
+  const worker=new Worker(url);
+  const stop=text=>{$('s').textContent=text;$('go').disabled=false;worker.terminate();URL.revokeObjectURL(url);};
+  worker.onerror=e=>stop('Error: '+(e.message||'library load nahi hui. Internet check karein.'));
+  worker.onmessage=({data})=>{
+    if(data.msg){$('s').textContent=data.msg;return;}
+    if(data.error){stop(data.error);return;}
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([data.buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    a.download=`Govt_Consumers_Report_${data.month.replace(' ','_')}.xlsx`;
+    a.click();
+    stop(data.done);
+  };
+  try{
+    const [pre,post,arms]=await Promise.all(files.map(f=>f.arrayBuffer()));
+    worker.postMessage({pre,post,arms,both:$('both').checked},[pre,post,arms]);
+  }catch(e){stop('File padh nahi paye: '+e.message);}
+};
+</script>
+</body>
+</html>
