@@ -84,7 +84,8 @@ function pick(file,cols,deptCol,only){
   const out=[];
   for(const r of file.rows){
     const dept=clean(r[file.at(deptCol)]), no=key(r[file.at('Consumer No')]);
-    if(!no||!dept||dept==='N/A'||(only&&!only.has(no))) continue;
+    const pdc=clean(r[file.at('Connection Status')]).toUpperCase()==='PDC';
+    if(!no||!dept||dept==='N/A'||pdc||(only&&!only.has(no))) continue;
     const o={};
     for(const c of cols) o[c]=c==='Govt Dept tagged'?dept:conv(c,r[file.at(c)]);
     out.push(o);
@@ -146,7 +147,7 @@ async function build(pre,post,month){
   const depts=[...map.keys()].sort((a,b)=>size(b)-size(a)||(a<b?-1:1));
 
   put(S,'A1',`GOVERNMENT CONSUMERS — PREPAID & POSTPAID SUMMARY REPORT (${month})`,{size:14,bold:true,color:'FF1B365D',box:false});
-  put(S,'A2','Click a department name to open its sheet',{box:false});
+  put(S,'A2','Click a department name to open its sheet. PDC consumers are excluded.',{box:false});
   S.mergeCells('B7:F7'); S.mergeCells('G7:H7'); S.mergeCells('I7:J7'); S.mergeCells('K7:L7');
   put(S,'B7','PREPAID CONSUMERS',HEAD); put(S,'G7','POSTPAID SMART',HEAD); put(S,'I7','POSTPAID NON SMART',HEAD); put(S,'K7','POSTPAID TOTAL',HEAD);
   ['Govt Dept Tagged','Prepaid Cons.','+Ve Bal Count','+Ve Balance (₹)','-Ve Bal Count','-Ve Balance (₹)','Smart Cons.','Outstanding (₹)','Non Smart Cons.','Outstanding (₹)','Postpaid Cons.','Outstanding (₹)','Total Cons.']
@@ -199,7 +200,7 @@ onmessage=async({data})=>{
     const arms=new Set(A.rows.map(r=>key(r[A.at('Consumer No')])).filter(Boolean));
     const d=A.rows.map(r=>conv('Bill Date',r[A.at('Bill Date')])).filter(x=>x instanceof Date).sort((a,b)=>a-b).pop();
     const month=d?d.toLocaleString('en',{month:'short',year:'numeric',timeZone:'UTC'}).toUpperCase():'';
-    const need=(cols,dept)=>cols.filter(c=>c!=='Govt Dept tagged').concat(dept);
+    const need=(cols,dept)=>cols.filter(c=>c!=='Govt Dept tagged').concat(dept,'Connection Status');
     const P='Dept Govt Tower ESD', Q='Govt Dept tagged by ESD';
     const pre=pick(read(data.pre,need(PRE,P),'Prepaid'),PRE,P,null);
     const post=pick(read(data.post,need(POST,Q),'Postpaid'),POST,Q,arms);
